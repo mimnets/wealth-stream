@@ -5,19 +5,17 @@ export enum TransactionType {
   TRANSFER = 'TRANSFER'
 }
 
-export enum Category {
-  SALARY = 'Salary',
-  FAMILY = 'Family',
-  EDUCATION = 'Education',
-  MEDICAL = 'Medical',
-  GROCERIES = 'Groceries',
-  UTILITIES = 'Utilities',
-  TRANSPORT = 'Transport',
-  ENTERTAINMENT = 'Entertainment',
-  LOAN_REPAYMENT = 'Loan Repayment',
-  CC_BILL = 'Credit Card Bill',
-  FEES = 'Processing Fees',
-  OTHER = 'Other'
+export interface Category {
+  id: string;
+  name: string;
+  color: string;
+  isSystem?: boolean;
+}
+
+export interface Member {
+  id: string;
+  name: string;
+  icon?: string;
 }
 
 export enum AccountType {
@@ -33,8 +31,8 @@ export interface Account {
   type: AccountType;
   balance: number;
   currency: string;
-  limit?: number; // For CC
-  interestRate?: number; // For Loans/CC
+  limit?: number; 
+  interestRate?: number; 
   lastStatementDate?: string;
 }
 
@@ -43,11 +41,12 @@ export interface Transaction {
   date: string;
   amount: number;
   type: TransactionType;
-  category: Category;
+  categoryId: string; 
+  memberId?: string; // New: References Member.id
   description: string;
-  accountId: string; // The account the money is coming from/going to
-  destinationAccountId?: string; // For transfers
-  fee?: number; // Processing fees or interest
+  accountId: string; 
+  destinationAccountId?: string; 
+  fee?: number; 
 }
 
 export interface UserSettings {
@@ -64,5 +63,7 @@ export interface User {
 export interface FinanceState {
   accounts: Account[];
   transactions: Transaction[];
+  categories: Category[];
+  members: Member[]; // New: Family members
   settings: UserSettings;
 }

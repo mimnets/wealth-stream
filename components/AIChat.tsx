@@ -1,6 +1,6 @@
 
 import React, { useState, useRef, useEffect } from 'react';
-import { FinanceState, Transaction, TransactionType, Category } from '../types';
+import { FinanceState, Transaction, TransactionType } from '../types';
 import { GoogleGenAI, Type } from "@google/genai";
 import { Send, Bot, User, Loader2, Sparkles } from 'lucide-react';
 
@@ -16,7 +16,7 @@ interface Props {
 
 const AIChat: React.FC<Props> = ({ state, onAddTransaction }) => {
   const [messages, setMessages] = useState<Message[]>([
-    { role: 'assistant', content: 'Hi! I am WealthStream AI. I can help you track family expenses, medical bills, or children\'s education fees. Just say something like "Record $200 for kids school books" or "How much was the credit card processing fee last month?"' }
+    { role: 'assistant', content: 'Hi! I am WealthStream AI. I can help you track expenses for specific family members. Try saying: "Record $100 for my kids education" or "I spent $50 on medicine for my parents."' }
   ]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -40,19 +40,18 @@ const AIChat: React.FC<Props> = ({ state, onAddTransaction }) => {
 
       const systemPrompt = `
         You are WealthStream AI, a specialist in family financial management.
-        The user wants to track: Daily expenses, salary income, credit card bills, processing fees, bank loans, education, and medical costs.
+        The user wants to track spending per individual family member.
         
-        CURRENT STATE:
-        - Accounts: ${state.accounts.map(a => `${a.name} (${a.type}: balance ${a.balance})`).join(', ')}
-        - Recent Transactions: ${state.transactions.slice(0, 10).map(t => `${t.date}: ${t.description} (${t.amount})`).join(', ')}
+        FAMILIY MEMBERS: ${state.members.map(m => m.name).join(', ')}.
+        CATEGORIES: ${state.categories.map(c => c.name).join(', ')}.
         
         TASK:
-        1. Parse natural language for transactions.
-        2. Categorize accurately: Use 'Education' for kids, 'Medical' for health, 'Processing Fees' for credit card charges.
-        3. If the user asks about bills, look for transactions in 'Credit Card Bill' or 'Loan Repayment'.
-        4. Provide financial advice for families when appropriate.
-
-        VALID CATEGORIES: ${Object.values(Category).join(', ')}.
+        1. Identify WHO the expense is for from the user's input.
+        2. Identify WHAT the category is.
+        3. Identify the AMOUNT.
+        
+        Example: "Record $40 for son's medical" -> Category: Medical, Member: Kids.
+        
         RESPONSE FORMAT: JSON only.
       `;
 
@@ -71,12 +70,12 @@ const AIChat: React.FC<Props> = ({ state, onAddTransaction }) => {
                 properties: {
                   amount: { type: Type.NUMBER },
                   type: { type: Type.STRING, enum: ['INCOME', 'EXPENSE'] },
-                  category: { type: Type.STRING },
+                  categoryName: { type: Type.STRING },
+                  memberName: { type: Type.STRING },
                   description: { type: Type.STRING },
-                  accountId: { type: Type.STRING },
-                  fee: { type: Type.NUMBER }
+                  accountId: { type: Type.STRING }
                 },
-                required: ['amount', 'type', 'category', 'description', 'accountId']
+                required: ['amount', 'type', 'categoryName', 'memberName', 'description']
               }
             },
             required: ['explanation']
@@ -84,33 +83,27 @@ const AIChat: React.FC<Props> = ({ state, onAddTransaction }) => {
         }
       });
 
-      const jsonResponse = response.text?.trim() || "{}";
+      const data = JSON.parse(response.text?.trim() || "{}");
       
-      try {
-        const data = JSON.parse(jsonResponse);
+      if (data.transaction) {
+        const matchedCategory = state.categories.find(c => c.name.toLowerCase() === data.transaction.categoryName.toLowerCase()) || state.categories[0];
+        const matchedMember = state.members.find(m => m.name.toLowerCase().includes(data.transaction.memberName.toLowerCase())) || state.members[0];
         
-        if (data.transaction) {
-          const categoryValue = Object.values(Category).find(c => c.toLowerCase() === data.transaction.category.toLowerCase()) || Category.OTHER;
-          
-          onAddTransaction({
-            amount: data.transaction.amount,
-            type: data.transaction.type as TransactionType,
-            category: categoryValue as Category,
-            description: data.transaction.description,
-            accountId: data.transaction.accountId || state.accounts[0]?.id || '1',
-            date: new Date().toISOString(),
-            fee: data.transaction.fee
-          });
-          setMessages(prev => [...prev, { role: 'assistant', content: data.explanation || "Recorded!" }]);
-        } else {
-          setMessages(prev => [...prev, { role: 'assistant', content: data.explanation || "I'm here to help with your finances." }]);
-        }
-      } catch (e) {
-        setMessages(prev => [...prev, { role: 'assistant', content: "I analyzed that but had trouble formatting the response. Could you rephrase?" }]);
+        onAddTransaction({
+          amount: data.transaction.amount,
+          type: data.transaction.type as TransactionType,
+          categoryId: matchedCategory.id,
+          memberId: matchedMember.id,
+          description: data.transaction.description,
+          accountId: state.accounts[0]?.id || '1',
+          date: new Date().toISOString()
+        });
+        setMessages(prev => [...prev, { role: 'assistant', content: data.explanation || "Recorded!" }]);
+      } else {
+        setMessages(prev => [...prev, { role: 'assistant', content: data.explanation || "Tell me more about the transaction." }]);
       }
-
     } catch (err) {
-      setMessages(prev => [...prev, { role: 'assistant', content: "I'm having a connection issue. Please check your internet or try again in a moment." }]);
+      setMessages(prev => [...prev, { role: 'assistant', content: "Error communicating with AI. Please try again." }]);
     } finally {
       setIsLoading(false);
     }
@@ -169,8 +162,8 @@ const AIChat: React.FC<Props> = ({ state, onAddTransaction }) => {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-            placeholder="Record expenses or ask for financial insights..."
-            className="w-full pl-6 pr-14 py-4 bg-gray-50 border border-gray-200 rounded-2xl focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm text-sm"
+            placeholder="e.g. Spent $50 for my son's meds..."
+            className="w-full pl-6 pr-14 py-4 bg-gray-50 border border-gray-200 rounded-2xl focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm text-sm font-bold"
           />
           <button 
             onClick={handleSend}

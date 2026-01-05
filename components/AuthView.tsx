@@ -3,18 +3,19 @@ import React, { useState } from 'react';
 import { User } from '../types';
 import { 
   ShieldCheck, HardDrive, Lock, 
-  CheckCircle2, Globe, AlertCircle, Sparkles, Shield
+  CheckCircle2, Globe, AlertCircle, Sparkles, Shield, RefreshCw, KeyRound
 } from 'lucide-react';
 
 interface Props {
   onLogin: (user: User, token?: string) => void;
+  isReauth?: boolean;
 }
 
 declare var google: any;
 
 const CLIENT_ID = '525330216724-vl77glelkgd9g3jhr6gt00avn70hakko.apps.googleusercontent.com';
 
-const AuthView: React.FC<Props> = ({ onLogin }) => {
+const AuthView: React.FC<Props> = ({ onLogin, isReauth }) => {
   const [error, setError] = useState<{message: string, detail?: string} | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -37,7 +38,6 @@ const AuthView: React.FC<Props> = ({ onLogin }) => {
           }
 
           try {
-            // Fetch user profile info using the newly acquired token
             const userInfoResponse = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
               headers: { Authorization: `Bearer ${tokenResponse.access_token}` }
             });
@@ -77,7 +77,6 @@ const AuthView: React.FC<Props> = ({ onLogin }) => {
 
   return (
     <div className="min-h-screen bg-[#FDFDFF] flex flex-col md:flex-row font-sans selection:bg-indigo-100 overflow-hidden">
-      {/* Visual Context Side */}
       <div className="md:flex-1 bg-slate-950 p-12 lg:p-24 flex flex-col justify-center text-white relative">
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
           <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] bg-indigo-600/20 rounded-full blur-[120px]"></div>
@@ -117,7 +116,6 @@ const AuthView: React.FC<Props> = ({ onLogin }) => {
         </div>
       </div>
 
-      {/* Interactive Side */}
       <div className="md:w-[550px] lg:w-[700px] bg-white p-8 lg:p-24 flex flex-col justify-center relative">
         <div className="w-full max-w-sm mx-auto">
           {error && (
@@ -133,27 +131,37 @@ const AuthView: React.FC<Props> = ({ onLogin }) => {
           )}
 
           <div className="mb-12">
-            <h3 className="text-4xl font-black text-gray-900 mb-4 tracking-tight">Secure Access</h3>
-            <p className="text-gray-400 font-medium leading-relaxed">Sign in with Google to authorize your private financial vault on Google Drive.</p>
+            <h3 className="text-4xl font-black text-gray-900 mb-4 tracking-tight">
+              {isReauth ? 'Session Expired' : 'Secure Access'}
+            </h3>
+            <p className="text-gray-400 font-medium leading-relaxed">
+              {isReauth 
+                ? 'Your Google Drive connection has timed out. Please reconnect to continue syncing your data.' 
+                : 'Sign in with Google to authorize your private financial vault on Google Drive.'}
+            </p>
           </div>
 
           <div className="space-y-8">
             <button 
               onClick={handleFullAuth}
               disabled={isLoading}
-              className="group w-full relative py-5 bg-white border-2 border-gray-100 hover:border-indigo-100 hover:bg-indigo-50/50 rounded-[32px] font-black transition-all flex items-center justify-center gap-4 text-sm active:scale-[0.98] shadow-sm disabled:opacity-50 overflow-hidden"
+              className={`group w-full relative py-5 border-2 rounded-[32px] font-black transition-all flex items-center justify-center gap-4 text-sm active:scale-[0.98] shadow-sm disabled:opacity-50 overflow-hidden ${
+                isReauth 
+                ? 'bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700' 
+                : 'bg-white border-gray-100 hover:border-indigo-100 hover:bg-indigo-50/50'
+              }`}
             >
               {isLoading ? (
                 <div className="flex items-center gap-3">
-                  <div className="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
-                  <span className="text-indigo-600">Connecting...</span>
+                  <div className={`w-5 h-5 border-2 rounded-full animate-spin ${isReauth ? 'border-white/30 border-t-white' : 'border-indigo-600 border-t-transparent'}`}></div>
+                  <span>Connecting...</span>
                 </div>
               ) : (
                 <>
-                  <img src="https://www.gstatic.com/images/branding/product/1x/gsa_512dp.png" alt="Google" className="w-6 h-6" />
-                  Continue with Google
+                  {isReauth ? <KeyRound size={20} /> : <img src="https://www.gstatic.com/images/branding/product/1x/gsa_512dp.png" alt="Google" className="w-6 h-6" />}
+                  {isReauth ? 'Reconnect My Drive' : 'Continue with Google'}
                   <div className="absolute right-6 opacity-0 group-hover:opacity-100 transition-all group-hover:translate-x-1">
-                    <Sparkles size={18} className="text-indigo-400" />
+                    <Sparkles size={18} className={isReauth ? 'text-indigo-200' : 'text-indigo-400'} />
                   </div>
                 </>
               )}
@@ -178,9 +186,9 @@ const AuthView: React.FC<Props> = ({ onLogin }) => {
             <div className="flex gap-4">
               <div className="p-3 bg-white text-emerald-600 rounded-2xl shadow-sm h-fit"><CheckCircle2 size={20} /></div>
               <div>
-                <p className="text-xs font-black text-emerald-900 mb-1 uppercase tracking-tight">One-Step Setup</p>
+                <p className="text-xs font-black text-emerald-900 mb-1 uppercase tracking-tight">Cloud Verified</p>
                 <p className="text-[10px] text-emerald-600/70 font-medium leading-relaxed">
-                  We've simplified the process. One single click verifies your identity and connects your personal cloud storage.
+                  WealthStream will create a single private file in your Drive. We never see your other files.
                 </p>
               </div>
             </div>

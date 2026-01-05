@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { FinanceState, Account, Transaction, AccountType, TransactionType, Category, User } from './types';
+import { FinanceState, Account, Transaction, AccountType, TransactionType, Category, Member, User } from './types';
 import Dashboard from './components/Dashboard';
 import TransactionList from './components/TransactionList';
 import AccountManager from './components/AccountManager';
@@ -10,9 +10,9 @@ import Analytics from './components/Analytics';
 import AIChat from './components/AIChat';
 import SettingsView from './components/SettingsView';
 import AuthView from './components/AuthView';
-import { NAV_ITEMS } from './constants';
-import { findBackupFile, loadFromDrive, saveToDrive } from './googleDrive';
-import { Plus, Menu, X, LogOut, CloudCheck, CloudOff, RefreshCw, ShieldCheck, HardDrive } from 'lucide-react';
+import { NAV_ITEMS, INITIAL_CATEGORIES, INITIAL_MEMBERS } from './constants';
+import { findBackupFile, loadFromDrive, saveToDrive, DriveError } from './googleDrive';
+import { Plus, Menu, X, LogOut, CloudOff, RefreshCw, ShieldCheck, HardDrive, KeyRound, AlertTriangle } from 'lucide-react';
 
 const INITIAL_STATE: FinanceState = {
   accounts: [
@@ -20,6 +20,8 @@ const INITIAL_STATE: FinanceState = {
     { id: '2', name: 'Main Bank Account', type: AccountType.BANK, balance: 0, currency: 'USD' },
   ],
   transactions: [],
+  categories: INITIAL_CATEGORIES,
+  members: INITIAL_MEMBERS,
   settings: {
     currencySymbol: '$'
   }
@@ -35,7 +37,7 @@ const App: React.FC = () => {
   const [state, setState] = useState<FinanceState>(INITIAL_STATE);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'success' | 'error' | 'local'>('idle');
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'success' | 'error' | 'local' | 'expired'>('idle');
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [driveFileId, setDriveFileId] = useState<string | null>(null);
 
@@ -63,15 +65,17 @@ const App: React.FC = () => {
       setTimeout(() => setSyncStatus('idle'), 3000);
     } catch (err: any) {
       console.error("Drive Sync Error:", err);
-      if (err.message?.includes('unauthorized') || err.status === 401) {
-        handleLogout();
+      if (err.status === 401 || err.message?.toLowerCase().includes('credential')) {
+        setSyncStatus('expired');
+        setAccessToken(null);
+        localStorage.removeItem('google_drive_token');
+      } else {
+        setSyncStatus('error');
+        setLastSyncError(err.message || 'Failed to sync with Google Drive');
       }
-      setSyncStatus('error');
-      setLastSyncError(err.message || 'Failed to sync with Google Drive');
     }
   }, [accessToken, driveFileId]);
 
-  // Initial Data Load
   useEffect(() => {
     if (user && accessToken && !isInitializing.current) {
       isInitializing.current = true;
@@ -82,16 +86,29 @@ const App: React.FC = () => {
           if (file) {
             setDriveFileId(file.id);
             const data = await loadFromDrive(accessToken, file.id);
-            if (data) setState(data);
+            if (data) {
+              const mergedCategories = INITIAL_CATEGORIES.map(sys => {
+                const existing = (data.categories || []).find((c: Category) => c.id === sys.id);
+                return existing || sys;
+              });
+              const customOnly = (data.categories || []).filter((c: Category) => !c.isSystem);
+              const mergedMembers = data.members || INITIAL_MEMBERS;
+              setState({ ...data, categories: [...mergedCategories, ...customOnly], members: mergedMembers });
+            }
           } else {
-            const result = await saveToDrive(accessToken, state);
-            if (result.id) setDriveFileId(result.id);
+            await saveToDrive(accessToken, state);
           }
           setSyncStatus('success');
         } catch (err: any) {
           console.error("Init Load Error:", err);
-          setSyncStatus('error');
-          setLastSyncError(err.message);
+          if (err.status === 401 || err.message?.toLowerCase().includes('credential')) {
+            setSyncStatus('expired');
+            setAccessToken(null);
+            localStorage.removeItem('google_drive_token');
+          } else {
+            setSyncStatus('error');
+            setLastSyncError(err.message);
+          }
         } finally {
           setTimeout(() => setSyncStatus('idle'), 2000);
         }
@@ -102,11 +119,13 @@ const App: React.FC = () => {
 
   const handleLogin = (newUser: User, token?: string) => {
     setUser(newUser);
+    localStorage.setItem('wealthstream_user', JSON.stringify(newUser));
     if (token) {
       setAccessToken(token);
       localStorage.setItem('google_drive_token', token);
+      setSyncStatus('idle');
+      isInitializing.current = false;
     }
-    localStorage.setItem('wealthstream_user', JSON.stringify(newUser));
   };
 
   const handleLogout = () => {
@@ -120,8 +139,7 @@ const App: React.FC = () => {
     setState(INITIAL_STATE);
   };
 
-  const updateSettings = (newSettings: FinanceState['settings']) => {
-    const newState = { ...state, settings: newSettings };
+  const updateStateAndSync = (newState: FinanceState) => {
     setState(newState);
     performDriveSync(newState);
   };
@@ -139,9 +157,7 @@ const App: React.FC = () => {
       }
       return acc;
     });
-    const newState = { ...state, accounts: updatedAccounts, transactions: [newTx, ...state.transactions] };
-    setState(newState);
-    performDriveSync(newState);
+    updateStateAndSync({ ...state, accounts: updatedAccounts, transactions: [newTx, ...state.transactions] });
     setShowTransactionForm(false);
   };
 
@@ -166,9 +182,7 @@ const App: React.FC = () => {
       if (txData.type === TransactionType.TRANSFER && acc.id === txData.destinationAccountId) return { ...acc, balance: acc.balance + txData.amount };
       return acc;
     });
-    const newState = { ...state, accounts: updatedAccounts, transactions: state.transactions.map(t => t.id === id ? { ...txData, id } : t) };
-    setState(newState);
-    performDriveSync(newState);
+    updateStateAndSync({ ...state, accounts: updatedAccounts, transactions: state.transactions.map(t => t.id === id ? { ...txData, id } : t) });
     setEditingTransaction(null);
   };
 
@@ -184,9 +198,7 @@ const App: React.FC = () => {
       if (tx.type === TransactionType.TRANSFER && acc.id === tx.destinationAccountId) return { ...acc, balance: acc.balance - tx.amount };
       return acc;
     });
-    const newState = { ...state, accounts: updatedAccounts, transactions: state.transactions.filter(t => t.id !== id) };
-    setState(newState);
-    performDriveSync(newState);
+    updateStateAndSync({ ...state, accounts: updatedAccounts, transactions: state.transactions.filter(t => t.id !== id) });
   };
 
   const upsertAccount = (accData: Omit<Account, 'id'>, id?: string) => {
@@ -197,8 +209,7 @@ const App: React.FC = () => {
       const newAcc = { ...accData, id: Math.random().toString(36).substr(2, 9) };
       newState = { ...state, accounts: [...state.accounts, newAcc] };
     }
-    setState(newState);
-    performDriveSync(newState);
+    updateStateAndSync(newState);
     setShowAccountForm(false);
     setEditingAccount(null);
   };
@@ -206,13 +217,11 @@ const App: React.FC = () => {
   const deleteAccount = (id: string) => {
     const linkedTxs = state.transactions.filter(t => t.accountId === id || t.destinationAccountId === id);
     if (linkedTxs.length > 0) { alert("Cannot delete account with existing transactions."); return; }
-    const newState = { ...state, accounts: state.accounts.filter(acc => acc.id !== id) };
-    setState(newState);
-    performDriveSync(newState);
+    updateStateAndSync({ ...state, accounts: state.accounts.filter(acc => acc.id !== id) });
     setEditingAccount(null);
   };
 
-  if (!user || !accessToken) {
+  if (!user) {
     return <AuthView onLogin={handleLogin} />;
   }
 
@@ -252,23 +261,27 @@ const App: React.FC = () => {
           <div className="flex items-center gap-6">
             <h2 className="text-2xl font-black text-gray-900 capitalize tracking-tighter">{activeTab}</h2>
             
-            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest ${
+            <button 
+              onClick={() => syncStatus === 'expired' && setShowAccountForm(false) /* Trigger Reauth logic */}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest transition-all ${
               syncStatus === 'syncing' ? 'bg-blue-50 text-blue-600' : 
               syncStatus === 'success' ? 'bg-emerald-50 text-emerald-600' : 
               syncStatus === 'local' ? 'bg-gray-100 text-gray-400' : 
+              syncStatus === 'expired' ? 'bg-rose-600 text-white shadow-lg animate-bounce' :
               'bg-amber-50 text-amber-600'
             }`}>
               {syncStatus === 'syncing' ? <RefreshCw size={12} className="animate-spin" /> : 
+               syncStatus === 'expired' ? <KeyRound size={12} /> : 
                syncStatus === 'local' ? <CloudOff size={12} /> : <HardDrive size={12} />}
-              {syncStatus === 'local' ? 'Local-Only' : `Drive: ${syncStatus.toUpperCase()}`}
-            </div>
+              {syncStatus === 'local' ? 'Local Mode' : syncStatus === 'expired' ? 'Click to Reconnect Drive' : `Drive: ${syncStatus.toUpperCase()}`}
+            </button>
           </div>
           
           <div className="flex items-center gap-5">
             <div className="text-right hidden sm:block">
               <div className="text-sm font-black text-gray-900">{user.name}</div>
               <div className="text-[10px] font-bold text-gray-400 uppercase tracking-widest flex items-center justify-end gap-1">
-                <ShieldCheck size={10} className="text-emerald-500" /> Private Cloud
+                <ShieldCheck size={10} className="text-emerald-500" /> Secure Profile
               </div>
             </div>
             <div className="w-12 h-12 rounded-2xl border-2 border-indigo-50 overflow-hidden bg-indigo-100 flex items-center justify-center font-black text-indigo-600 shadow-sm">
@@ -276,11 +289,25 @@ const App: React.FC = () => {
             </div>
           </div>
         </header>
+
+        {syncStatus === 'expired' && (
+          <div className="bg-rose-600 p-3 text-white text-xs font-bold text-center flex items-center justify-center gap-4 animate-in slide-in-from-top duration-300">
+            <AlertTriangle size={14} />
+            Google Drive session expired. Re-authenticate to resume cloud syncing.
+            <button 
+              onClick={() => setActiveTab('reauth')} 
+              className="bg-white text-rose-600 px-4 py-1 rounded-full uppercase tracking-widest text-[10px]"
+            >
+              Reconnect Now
+            </button>
+          </div>
+        )}
         
         <div className="flex-1 overflow-y-auto p-4 lg:p-10">
           <div className="max-w-6xl mx-auto">
+            {activeTab === 'reauth' && <AuthView onLogin={handleLogin} isReauth={true} />}
             {activeTab === 'dashboard' && <Dashboard state={state} onAddClick={() => setShowTransactionForm(true)} />}
-            {activeTab === 'transactions' && <TransactionList transactions={state.transactions} accounts={state.accounts} currencySymbol={state.settings.currencySymbol} onEdit={setEditingTransaction} onDelete={deleteTransaction} />}
+            {activeTab === 'transactions' && <TransactionList transactions={state.transactions} accounts={state.accounts} categories={state.categories} members={state.members} currencySymbol={state.settings.currencySymbol} onEdit={setEditingTransaction} onDelete={deleteTransaction} />}
             {activeTab === 'accounts' && <AccountManager accounts={state.accounts} transactions={state.transactions} currencySymbol={state.settings.currencySymbol} type={AccountType.BANK} onAdd={() => setShowAccountForm(true)} onEdit={setEditingAccount} />}
             {activeTab === 'cards' && <AccountManager accounts={state.accounts} transactions={state.transactions} currencySymbol={state.settings.currencySymbol} type={AccountType.CREDIT_CARD} onAdd={() => setShowAccountForm(true)} onEdit={setEditingAccount} />}
             {activeTab === 'analytics' && <Analytics state={state} />}
@@ -292,9 +319,11 @@ const App: React.FC = () => {
                 state={state} 
                 syncStatus={syncStatus} 
                 syncError={lastSyncError}
-                onSettingsChange={updateSettings} 
+                onSettingsChange={(s) => updateStateAndSync({ ...state, settings: s })} 
                 onUpdateProfile={setUser} 
-                onImport={(data) => { setState(data); performDriveSync(data); }} 
+                onUpdateCategories={(cats) => updateStateAndSync({ ...state, categories: cats })}
+                onUpdateMembers={(mems) => updateStateAndSync({ ...state, members: mems })}
+                onImport={(data) => updateStateAndSync(data)} 
                 onSyncNow={() => performDriveSync(state)} 
                 onLogout={handleLogout} 
               />
@@ -306,7 +335,15 @@ const App: React.FC = () => {
       {(showTransactionForm || editingTransaction) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-md transition-all">
           <div className="bg-white rounded-[40px] shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-200">
-            <TransactionForm accounts={state.accounts} currencySymbol={state.settings.currencySymbol} initialData={editingTransaction || undefined} onSubmit={(data) => editingTransaction ? updateTransaction(editingTransaction.id, data) : addTransaction(data)} onClose={() => { setShowTransactionForm(false); setEditingTransaction(null); }} />
+            <TransactionForm 
+              accounts={state.accounts} 
+              categories={state.categories} 
+              members={state.members}
+              currencySymbol={state.settings.currencySymbol} 
+              initialData={editingTransaction || undefined} 
+              onSubmit={(data) => editingTransaction ? updateTransaction(editingTransaction.id, data) : addTransaction(data)} 
+              onClose={() => { setShowTransactionForm(false); setEditingTransaction(null); }} 
+            />
           </div>
         </div>
       )}

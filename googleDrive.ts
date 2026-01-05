@@ -1,16 +1,21 @@
 
 /**
  * WealthStream Google Drive Integration Utility
- * Uses native Fetch API for maximum compatibility and to avoid GAPI client initialization issues.
  */
 
 const FILE_NAME = 'wealthstream_backup.json';
 const BASE_URL = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files';
 
-/**
- * Searches for the backup file in the user's Google Drive.
- */
+export class DriveError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+    this.name = 'DriveError';
+  }
+}
+
 export async function findBackupFile(accessToken: string) {
   const query = encodeURIComponent(`name = '${FILE_NAME}' and trashed = false`);
   const response = await fetch(`${BASE_URL}?q=${query}&fields=files(id,name)&spaces=drive`, {
@@ -19,17 +24,13 @@ export async function findBackupFile(accessToken: string) {
 
   if (!response.ok) {
     const error = await response.json();
-    throw new Error(error.error?.message || 'Failed to search Google Drive');
+    throw new DriveError(error.error?.message || 'Failed to search Google Drive', response.status);
   }
 
   const data = await response.json();
   return data.files?.[0] || null;
 }
 
-/**
- * Saves financial state to Google Drive as a JSON file.
- * Handles both creating a new file and updating an existing one.
- */
 export async function saveToDrive(accessToken: string, data: any, fileId?: string) {
   const boundary = '-------wealthstream_boundary';
   const delimiter = "\r\n--" + boundary + "\r\n";
@@ -64,15 +65,12 @@ export async function saveToDrive(accessToken: string, data: any, fileId?: strin
 
   if (!response.ok) {
     const error = await response.json();
-    throw new Error(error.error?.message || 'Failed to save to Drive');
+    throw new DriveError(error.error?.message || 'Failed to save to Drive', response.status);
   }
 
   return await response.json();
 }
 
-/**
- * Downloads and parses the JSON backup from Google Drive.
- */
 export async function loadFromDrive(accessToken: string, fileId: string) {
   const response = await fetch(`${BASE_URL}/${fileId}?alt=media`, {
     headers: { Authorization: `Bearer ${accessToken}` }
@@ -80,7 +78,7 @@ export async function loadFromDrive(accessToken: string, fileId: string) {
 
   if (!response.ok) {
     const error = await response.json();
-    throw new Error(error.error?.message || 'Failed to load from Drive');
+    throw new DriveError(error.error?.message || 'Failed to load from Drive', response.status);
   }
 
   return await response.json();
