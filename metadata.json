@@ -1,0 +1,7 @@
+{
+  "name": "WealthStream Finance Tracker",
+  "description": "A comprehensive personal finance application to track income, daily expenses, multiple credit cards, bank accounts, and loans with AI-powered insights and visual analytics.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
